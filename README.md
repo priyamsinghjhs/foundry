@@ -25,19 +25,7 @@ A push to `main` rebuilds that site. Do not use `tech_foundry.com`. That name is
 
 - **Built-in sheet** casts the modules shipped in the tool.
 - **Local module** reads a JavaScript file and a tests JSON file from this device, or pasted text. `Load sample` fills both and casts them.
-- **Git repo** reads a public GitHub repository in the browser. The cast still runs on this device.
-
-Add this `foundry.json` at the repository root:
-
-```json
-{
-  "name": "Quota",
-  "source": "examples/quota.js",
-  "tests": "examples/quota.tests.json"
-}
-```
-
-`source` is the module. `tests` is the tests JSON. You can also paste the two paths in the form instead of a manifest. This repository is a working example: `https://github.com/priyamsinghjhs/foundry`.
+- **Git repo** needs only the repository link. Foundry lists the files, uses a `foundry.json` or a sibling tests file when one exists, and otherwise locks tests from each self-contained JavaScript file. Paste a GitHub token only when the repository is private. The token stays in this browser and is sent only to GitHub.
 
 - **Download git repo** saves a zip. Unzip it, then `git init` and commit. `tasks/*/solver/` is what a solver should see. `tasks/*/author/` is the oracle. Do not publish the author folder if the task must stay blind.
 

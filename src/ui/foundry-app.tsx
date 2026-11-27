@@ -23,7 +23,7 @@ import {
 import { castFactory, grade, measureReliability } from "../engine/factory.ts";
 import { sheetZip } from "../engine/git-bundle.ts";
 import { prepareLocal, SAMPLE_SOURCE, SAMPLE_TESTS } from "../engine/local.ts";
-import { loadGitModule } from "../engine/git-remote.ts";
+import { loadGitModules } from "../engine/git-remote.ts";
 import type { Repo } from "../engine/corpus.ts";
 import {
   FAMILIES,
@@ -75,12 +75,12 @@ export function FoundryApp() {
   const [tab, setTab] = useState<Tab>("solver");
   const [showRejected, setShowRejected] = useState(false);
   const [mode, setMode] = useState<SheetMode>("builtin");
-  const [localRepo, setLocalRepo] = useState<Repo | null>(null);
+  const [localRepos, setLocalRepos] = useState<Repo[] | null>(null);
   const [localError, setLocalError] = useState<string | null>(null);
   const report = useMemo(() => {
-    if (mode !== "builtin") return localRepo ? castFactory(seed, [localRepo]) : null;
+    if (mode !== "builtin") return localRepos?.length ? castFactory(seed, localRepos) : null;
     return castFactory(seed);
-  }, [mode, seed, localRepo]);
+  }, [mode, seed, localRepos]);
 
   const filtered =
     report?.bundles.filter(
@@ -146,8 +146,8 @@ export function FoundryApp() {
               setMode(next);
               setSelectedId(null);
             }}
-            onReady={(repo) => {
-              setLocalRepo(repo);
+            onReady={(repos) => {
+              setLocalRepos(repos);
               setLocalError(null);
               setSelectedId(null);
               setFamily("all");
@@ -262,6 +262,23 @@ function downloadReport(report: Report) {
   URL.revokeObjectURL(url);
 }
 
+function readGitToken(): string {
+  try {
+    return sessionStorage.getItem("foundry-github-token") ?? "";
+  } catch {
+    return "";
+  }
+}
+
+function writeGitToken(token: string) {
+  try {
+    if (token.trim()) sessionStorage.setItem("foundry-github-token", token.trim());
+    else sessionStorage.removeItem("foundry-github-token");
+  } catch {
+    /* private mode can block storage; the token still works for this cast */
+  }
+}
+
 function DeviceBar({
   mode,
   error,
@@ -272,16 +289,15 @@ function DeviceBar({
   mode: SheetMode;
   error: string | null;
   onMode: (mode: SheetMode) => void;
-  onReady: (repo: Repo) => void;
+  onReady: (repos: Repo[]) => void;
   onError: (message: string | null) => void;
 }) {
   const [name, setName] = useState("Local");
   const [source, setSource] = useState("");
   const [testsText, setTestsText] = useState("");
   const [security, setSecurity] = useState(false);
-  const [gitUrl, setGitUrl] = useState("https://github.com/priyamsinghjhs/foundry");
-  const [gitSource, setGitSource] = useState("");
-  const [gitTests, setGitTests] = useState("");
+  const [gitUrl, setGitUrl] = useState("");
+  const [token, setToken] = useState(readGitToken);
   const [gitBusy, setGitBusy] = useState(false);
 
   function cast(nextSource: string, nextTests: string, nextName: string, nextSecurity: boolean) {
@@ -296,38 +312,40 @@ function DeviceBar({
       return;
     }
     onError(null);
-    onReady(prepared.repo);
+    onReady([prepared.repo]);
   }
 
   async function castGit() {
     setGitBusy(true);
     onError(null);
-    const loaded = await loadGitModule({
-      repo: gitUrl,
-      sourcePath: gitSource,
-      testsPath: gitTests,
-      security,
-    });
+    writeGitToken(token);
+    const loaded = await loadGitModules({ repo: gitUrl, token, security });
     if ("error" in loaded) {
       onError(loaded.error);
       setGitBusy(false);
       return;
     }
-    const prepared = prepareLocal({
-      name: loaded.name,
-      source: loaded.source,
-      testsText: loaded.testsText,
-      security: loaded.security,
-      file: loaded.file,
-      blurb: loaded.blurb,
-    });
+    const repos: Repo[] = [];
+    const failures: string[] = [];
+    for (const file of loaded.modules) {
+      const prepared = prepareLocal({
+        name: file.name,
+        source: file.source,
+        testsText: file.testsText,
+        security: file.security,
+        file: file.file,
+        blurb: file.blurb,
+      });
+      if ("error" in prepared) failures.push(`${file.file}: ${prepared.error}`);
+      else repos.push(prepared.repo);
+    }
     setGitBusy(false);
-    if ("error" in prepared) {
-      onError(prepared.error);
+    if (!repos.length) {
+      onError(failures[0] ?? "Nothing in that repo could be locked.");
       return;
     }
     onError(null);
-    onReady(prepared.repo);
+    onReady(repos);
   }
 
   async function readInto(file: File | undefined, setter: (value: string) => void) {
@@ -341,8 +359,8 @@ function DeviceBar({
         <div>
           <h2 className="text-sm font-medium">On this device</h2>
           <p className="mt-1 text-xs leading-relaxed text-muted">
-            Built-in modules ship with the tool. A local module is read from disk. A git repo is a public GitHub project
-            with a foundry.json. The cast still runs here.
+            Built-in modules ship with the tool. A local module is read from disk. A git repo is cast from the files in
+            that repository. The cast still runs here.
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -461,28 +479,18 @@ function DeviceBar({
               className="mt-1 min-h-11 w-full rounded-lg border border-line bg-raised px-3 font-mono text-sm text-ink outline-none"
             />
           </label>
-          <div className="grid gap-3 sm:grid-cols-2">
-            <label className="text-xs text-faint">
-              Source path
-              <input
-                value={gitSource}
-                onChange={(event) => setGitSource(event.target.value)}
-                spellCheck={false}
-                placeholder="Blank uses foundry.json"
-                className="mt-1 min-h-11 w-full rounded-lg border border-line bg-raised px-3 font-mono text-sm text-ink outline-none"
-              />
-            </label>
-            <label className="text-xs text-faint">
-              Tests path
-              <input
-                value={gitTests}
-                onChange={(event) => setGitTests(event.target.value)}
-                spellCheck={false}
-                placeholder="Blank uses foundry.json"
-                className="mt-1 min-h-11 w-full rounded-lg border border-line bg-raised px-3 font-mono text-sm text-ink outline-none"
-              />
-            </label>
-          </div>
+          <label className="text-xs text-faint">
+            Token, only if the repo is private
+            <input
+              value={token}
+              onChange={(event) => setToken(event.target.value)}
+              type="password"
+              autoComplete="off"
+              spellCheck={false}
+              placeholder="github_pat_…"
+              className="mt-1 min-h-11 w-full rounded-lg border border-line bg-raised px-3 font-mono text-sm text-ink outline-none"
+            />
+          </label>
           <div className="flex flex-wrap gap-2">
             <button
               type="button"
@@ -496,16 +504,28 @@ function DeviceBar({
             </button>
             <button
               type="button"
-              disabled={gitBusy}
+              disabled={gitBusy || !gitUrl.trim()}
               onClick={() => void castGit()}
               className="min-h-11 rounded-lg bg-copper px-3 py-2 text-sm text-copper-ink transition-transform duration-150 ease-out active:scale-[0.96] disabled:opacity-40"
             >
               {gitBusy ? "Reading repo" : "Cast this repo"}
             </button>
+            {token && (
+              <button
+                type="button"
+                onClick={() => {
+                  setToken("");
+                  writeGitToken("");
+                }}
+                className="min-h-11 rounded-lg border border-line bg-raised px-3 py-2 text-sm text-muted"
+              >
+                Forget token
+              </button>
+            )}
           </div>
           <p className="text-xs leading-relaxed text-muted">
-            Public GitHub only. Put a foundry.json at the repo root, or fill both paths. The files are read in this
-            browser and are not uploaded.
+            Paste the repository link. Foundry reads the files, locks tests from each self-contained JavaScript file,
+            and prints the sheet here. A token stays in this browser and is sent only to GitHub.
           </p>
           {error && <p className="text-sm leading-relaxed text-fault">{error}</p>}
         </div>
