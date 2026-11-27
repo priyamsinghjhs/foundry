@@ -171,7 +171,10 @@ function ranges(source: string, lang: Lang): { name: string; start: number; end:
   if (lang === "ruby") return endRanges(source, /^def\s+([A-Za-z_]\w*)\b/);
   if (lang === "lua") return endRanges(source, /^function\s+([A-Za-z_]\w*)\s*\(/);
   if (lang === "php" || lang === "perl" || lang === "typescript") {
-    const pattern = lang === "perl" ? /\bsub\s+([A-Za-z_]\w*)\s*\{/g : /\bfunction\s+([A-Za-z_]\w*)\s*\([^)]*\)\s*\{/g;
+    const pattern =
+      lang === "perl"
+        ? /\bsub\s+([A-Za-z_]\w*)\s*\{/g
+        : /\bfunction\s+([A-Za-z_]\w*)\s*\([^)]*\)\s*(?::[^{]+)?\{/g;
     return braceRanges(source, pattern);
   }
   return [];

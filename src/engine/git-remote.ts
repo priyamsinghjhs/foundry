@@ -203,7 +203,14 @@ async function githubText(
     };
   }
   if (response.status === 403) {
-    return { error: "GitHub refused the read. The token may lack access, or the hourly limit is used up.", status: 403 };
+    const detail = await response.text().catch(() => "");
+    if (/rate limit/i.test(detail)) {
+      return {
+        error: "GitHub's hourly read limit is used up. Wait a while, or paste a token. The token stays in this browser.",
+        status: 403,
+      };
+    }
+    return { error: "GitHub refused the read. The token may lack access to this repository.", status: 403 };
   }
   if (!response.ok) return { error: `GitHub returned ${response.status}.`, status: response.status };
   return response.text();
@@ -220,6 +227,7 @@ function contentUrl(target: GitHubTarget, path: string, ref: string): string {
 
 function sourceFile(path: string): boolean {
   if (SKIP_DIR.test(path)) return false;
+  if (/\.d\.ts$/i.test(path)) return false;
   if (/\.(test|spec|config|min)\.(mjs|cjs|js|ts|tsx)$/i.test(path)) return false;
   return languageOf(path) !== null;
 }
@@ -234,16 +242,35 @@ function inScope(path: string, scope?: string): boolean {
   return path === scope || path.startsWith(`${scope}/`);
 }
 
-function rank(path: string): number {
-  let score = path.length;
-  if (path.startsWith("src/")) score -= 1000;
-  if (path.startsWith("lib/")) score -= 800;
-  if (path.startsWith("examples/")) score -= 600;
+function rank(path: string, size: number): number {
+  const lower = path.toLowerCase();
+  let score = path.length / 10 + Math.min(size, 40_000) / 80;
+  if (/\/(shared|lib)\//.test(lower) || /^(shared|lib)\//.test(lower)) score -= 4000;
+  if (lower.endsWith(".tsx") || lower.endsWith(".jsx") || lower.endsWith(".d.ts")) score += 5000;
+  if (/\/(pages|components|worker|agents|migrations|scripts|tools|tests)\//.test(lower)) score += 2000;
+  if (/(^|\/)(app|main|index|server)\./.test(lower)) score += 3000;
   return score;
 }
 
+function importsForeign(source: string, lang: string): boolean {
+  if (lang === "javascript" || lang === "typescript") {
+    return /\bfrom\s+["'][^."']/.test(source) || /\brequire\s*\(\s*["'][^."']/.test(source) || /\bimport\s+["'][^."']/.test(source);
+  }
+  if (lang === "python") {
+    const std = new Set([
+      "json", "re", "math", "typing", "dataclasses", "collections", "itertools", "functools", "datetime", "pathlib",
+      "hashlib", "hmac", "base64", "string", "textwrap", "enum", "abc", "copy", "decimal", "statistics", "random",
+      "io", "csv", "html", "urllib", "numbers", "operator", "bisect", "heapq", "array", "struct", "calendar", "time",
+      "uuid", "warnings", "contextlib", "__future__",
+    ]);
+    const mods = [...source.matchAll(/^(?:from|import)\s+([A-Za-z_][\w.]*)/gm)].map((match) => match[1].split(".")[0]);
+    return mods.some((name) => !std.has(name));
+  }
+  return false;
+}
+
 function fileName(path: string): string {
-  return path.replace(/\.(mjs|cjs|js)$/i, "");
+  return path.replace(/\.(mjs|cjs|js|ts|tsx|py|rb|php|lua|pl|pm)$/i, "");
 }
 
 function pairFor(source: string, tests: Set<string>): string | undefined {
@@ -293,7 +320,7 @@ export async function loadGitModules(
   let skipped = 0;
   let reads = 0;
   const read = async (path: string) => {
-    if (reads >= 24) return { error: "Stopped after 24 files.", status: 0 };
+    if (reads >= 60) return { error: "Stopped after 60 files.", status: 0 };
     reads += 1;
     return githubText(contentUrl(target, path, ref), token, true, fetchImpl);
   };
@@ -324,10 +351,10 @@ export async function loadGitModules(
   const tests = new Set(files.filter((item) => testFile(item.path)).map((item) => item.path));
   const sources = files
     .filter((item) => sourceFile(item.path) && item.size <= MAX_FILE && !used.has(item.path))
-    .sort((a, b) => rank(a.path) - rank(b.path));
+    .sort((a, b) => rank(a.path, a.size) - rank(b.path, b.size));
 
   for (const file of sources) {
-    if (modules.length >= MAX_MODULES || reads >= 24) break;
+    if (modules.length >= MAX_MODULES || reads >= 60) break;
     const testsPath = pairFor(file.path, tests);
     if (!testsPath) continue;
     const source = await read(file.path);
@@ -348,7 +375,7 @@ export async function loadGitModules(
   }
 
   for (const file of sources) {
-    if (modules.length >= MAX_MODULES || reads >= 24) break;
+    if (modules.length >= MAX_MODULES || reads >= 60) break;
     if (used.has(file.path)) continue;
     const lang = languageOf(file.path);
     if (!lang) {
@@ -357,6 +384,10 @@ export async function loadGitModules(
     }
     const source = await read(file.path);
     if (typeof source !== "string") {
+      skipped += 1;
+      continue;
+    }
+    if (importsForeign(source, lang)) {
       skipped += 1;
       continue;
     }

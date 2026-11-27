@@ -14,7 +14,7 @@ function fakeGit(files: Record<string, string>, onAuth?: (value: string | undefi
     const headers = init?.headers as Record<string, string> | undefined;
     onAuth?.(headers?.Authorization);
     const url = String(input);
-    if (/\/repos\/acme\/quota$/.test(url)) {
+    if (/\/repos\/acme\/[^/]+$/.test(url)) {
       return new Response(JSON.stringify({ default_branch: "main", private: false }));
     }
     if (url.includes("/git/trees/")) {
@@ -73,7 +73,7 @@ test("a repo with only a JavaScript file is locked from its behavior", async () 
   if ("error" in loaded) return;
   const file = loaded.modules[0];
   assert.equal(file?.file, "src/quota.js");
-  const prepared = await prepareLocal({
+  const prepared = prepareLocal({
     name: file.name,
     source: file.source,
     testsText: file.testsText,
@@ -84,6 +84,24 @@ test("a repo with only a JavaScript file is locked from its behavior", async () 
   assert.ok(!("error" in prepared), "error" in prepared ? prepared.error : "");
 });
 
+test("an application repo is cast from its library files, not its entrypoint", async () => {
+  const loaded = await loadGitModules(
+    { repo: "https://github.com/acme/revenue", security: false },
+    fakeGit({
+      "src/app.py": "import streamlit as st\n\ndef main():\n    return 1\n",
+      "cloudflare/shared/money.ts":
+        "export function inrExact(n: number): string {\n  if (n < 0) return \"neg\";\n  return \"pos\";\n}\n",
+    }),
+  );
+  assert.ok(!("error" in loaded), "error" in loaded ? loaded.error : "");
+  if ("error" in loaded) return;
+  assert.ok(loaded.modules.some((file) => file.file.endsWith("money.ts")));
+  assert.equal(
+    loaded.modules.some((file) => file.file.endsWith("app.py")),
+    false,
+  );
+});
+
 test("a private repo asks for a token, and a token is sent to GitHub", async () => {
   const missing = await loadGitModules(
     { repo: "acme/quota", security: false },
@@ -91,9 +109,12 @@ test("a private repo asks for a token, and a token is sent to GitHub", async () 
   );
   assert.ok("error" in missing && missing.error.includes("private"));
   let auth = "";
-  const loaded = await loadGitModules({ repo: "acme/quota", token: "ghp_test", security: false }, fakeGit({ "src/quota.js": QUOTA }, (value) => {
-    auth = value ?? "";
-  }));
+  const loaded = await loadGitModules(
+    { repo: "acme/quota", token: "ghp_test", security: false },
+    fakeGit({ "src/quota.js": QUOTA }, (value) => {
+      auth = value ?? "";
+    }),
+  );
   assert.equal(auth, "Bearer ghp_test");
   assert.ok(!("error" in loaded));
 });
