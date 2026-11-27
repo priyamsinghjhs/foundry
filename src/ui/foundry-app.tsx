@@ -14,6 +14,7 @@ import {
   ChevronRight,
   FileCode,
   FlaskConical,
+  GitBranch,
   GitPullRequest,
   Lock,
   Shield,
@@ -22,6 +23,7 @@ import {
 import { castFactory, grade, measureReliability } from "../engine/factory.ts";
 import { sheetZip } from "../engine/git-bundle.ts";
 import { prepareLocal, SAMPLE_SOURCE, SAMPLE_TESTS } from "../engine/local.ts";
+import { loadGitModule } from "../engine/git-remote.ts";
 import type { Repo } from "../engine/corpus.ts";
 import {
   FAMILIES,
@@ -34,6 +36,7 @@ import {
   type TestCase,
 } from "../engine/types.ts";
 
+type SheetMode = "builtin" | "local" | "git";
 type Tab = "solver" | "proof" | "bench" | "reliability";
 
 const TABS: { id: Tab; label: string }[] = [
@@ -71,11 +74,11 @@ export function FoundryApp() {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [tab, setTab] = useState<Tab>("solver");
   const [showRejected, setShowRejected] = useState(false);
-  const [mode, setMode] = useState<"builtin" | "local">("builtin");
+  const [mode, setMode] = useState<SheetMode>("builtin");
   const [localRepo, setLocalRepo] = useState<Repo | null>(null);
   const [localError, setLocalError] = useState<string | null>(null);
   const report = useMemo(() => {
-    if (mode === "local") return localRepo ? castFactory(seed, [localRepo]) : null;
+    if (mode !== "builtin") return localRepo ? castFactory(seed, [localRepo]) : null;
     return castFactory(seed);
   }, [mode, seed, localRepo]);
 
@@ -146,7 +149,6 @@ export function FoundryApp() {
             onReady={(repo) => {
               setLocalRepo(repo);
               setLocalError(null);
-              setMode("local");
               setSelectedId(null);
               setFamily("all");
               setRepoId("all");
@@ -267,9 +269,9 @@ function DeviceBar({
   onReady,
   onError,
 }: {
-  mode: "builtin" | "local";
+  mode: SheetMode;
   error: string | null;
-  onMode: (mode: "builtin" | "local") => void;
+  onMode: (mode: SheetMode) => void;
   onReady: (repo: Repo) => void;
   onError: (message: string | null) => void;
 }) {
@@ -277,6 +279,10 @@ function DeviceBar({
   const [source, setSource] = useState("");
   const [testsText, setTestsText] = useState("");
   const [security, setSecurity] = useState(false);
+  const [gitUrl, setGitUrl] = useState("https://github.com/priyamsinghjhs/foundry");
+  const [gitSource, setGitSource] = useState("");
+  const [gitTests, setGitTests] = useState("");
+  const [gitBusy, setGitBusy] = useState(false);
 
   function cast(nextSource: string, nextTests: string, nextName: string, nextSecurity: boolean) {
     const prepared = prepareLocal({
@@ -285,6 +291,37 @@ function DeviceBar({
       testsText: nextTests,
       security: nextSecurity,
     });
+    if ("error" in prepared) {
+      onError(prepared.error);
+      return;
+    }
+    onError(null);
+    onReady(prepared.repo);
+  }
+
+  async function castGit() {
+    setGitBusy(true);
+    onError(null);
+    const loaded = await loadGitModule({
+      repo: gitUrl,
+      sourcePath: gitSource,
+      testsPath: gitTests,
+      security,
+    });
+    if ("error" in loaded) {
+      onError(loaded.error);
+      setGitBusy(false);
+      return;
+    }
+    const prepared = prepareLocal({
+      name: loaded.name,
+      source: loaded.source,
+      testsText: loaded.testsText,
+      security: loaded.security,
+      file: loaded.file,
+      blurb: loaded.blurb,
+    });
+    setGitBusy(false);
     if ("error" in prepared) {
       onError(prepared.error);
       return;
@@ -304,8 +341,8 @@ function DeviceBar({
         <div>
           <h2 className="text-sm font-medium">On this device</h2>
           <p className="mt-1 text-xs leading-relaxed text-muted">
-            Built-in modules ship with the tool. A local module is read from disk and cast here. The git download is a
-            folder you can commit.
+            Built-in modules ship with the tool. A local module is read from disk. A git repo is a public GitHub project
+            with a foundry.json. The cast still runs here.
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -314,6 +351,10 @@ function DeviceBar({
           </Chip>
           <Chip active={mode === "local"} onClick={() => onMode("local")}>
             Local module
+          </Chip>
+          <Chip active={mode === "git"} onClick={() => onMode("git")}>
+            <GitBranch className="mr-1.5 inline size-3.5" aria-hidden="true" />
+            Git repo
           </Chip>
         </div>
       </div>
@@ -405,6 +446,67 @@ function DeviceBar({
               Cast on this device
             </button>
           </div>
+          {error && <p className="text-sm leading-relaxed text-fault">{error}</p>}
+        </div>
+      )}
+      {mode === "git" && (
+        <div className="flex flex-col gap-3">
+          <label className="text-xs text-faint">
+            Repository
+            <input
+              value={gitUrl}
+              onChange={(event) => setGitUrl(event.target.value)}
+              spellCheck={false}
+              placeholder="https://github.com/owner/repo"
+              className="mt-1 min-h-11 w-full rounded-lg border border-line bg-raised px-3 font-mono text-sm text-ink outline-none"
+            />
+          </label>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <label className="text-xs text-faint">
+              Source path
+              <input
+                value={gitSource}
+                onChange={(event) => setGitSource(event.target.value)}
+                spellCheck={false}
+                placeholder="Blank uses foundry.json"
+                className="mt-1 min-h-11 w-full rounded-lg border border-line bg-raised px-3 font-mono text-sm text-ink outline-none"
+              />
+            </label>
+            <label className="text-xs text-faint">
+              Tests path
+              <input
+                value={gitTests}
+                onChange={(event) => setGitTests(event.target.value)}
+                spellCheck={false}
+                placeholder="Blank uses foundry.json"
+                className="mt-1 min-h-11 w-full rounded-lg border border-line bg-raised px-3 font-mono text-sm text-ink outline-none"
+              />
+            </label>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              aria-pressed={security}
+              onClick={() => setSecurity((value) => !value)}
+              className={`min-h-11 rounded-lg border px-3 py-2 text-sm ${
+                security ? "border-copper bg-copper text-copper-ink" : "border-line bg-raised text-muted"
+              }`}
+            >
+              {security ? "Security family" : "General families"}
+            </button>
+            <button
+              type="button"
+              disabled={gitBusy}
+              onClick={() => void castGit()}
+              className="min-h-11 rounded-lg bg-copper px-3 py-2 text-sm text-copper-ink transition-transform duration-150 ease-out active:scale-[0.96] disabled:opacity-40"
+            >
+              {gitBusy ? "Reading repo" : "Cast this repo"}
+            </button>
+          </div>
+          <p className="text-xs leading-relaxed text-muted">
+            Public GitHub only. Put a foundry.json at the repo root, or fill both paths. The files are read in this
+            browser and are not uploaded.
+          </p>
           {error && <p className="text-sm leading-relaxed text-fault">{error}</p>}
         </div>
       )}

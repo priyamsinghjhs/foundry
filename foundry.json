@@ -1,0 +1,5 @@
+{
+  "name": "Quota",
+  "source": "examples/quota.js",
+  "tests": "examples/quota.tests.json"
+}

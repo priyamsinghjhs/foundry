@@ -1,0 +1,16 @@
+{
+  "name": "Quota",
+  "specs": {
+    "quota": "Remaining quota is limit minus used. A limit of zero or less throws an Error whose message includes limit. A negative remainder throws an Error whose message includes over.",
+    "label": "Zero remaining is empty, a negative remainder is over, and any positive remainder is open."
+  },
+  "tests": [
+    { "id": "left", "fn": "quota", "args": [2, 10], "expect": { "kind": "value", "value": 8 } },
+    { "id": "exact", "fn": "quota", "args": [10, 10], "expect": { "kind": "value", "value": 0 } },
+    { "id": "zero-limit", "fn": "quota", "args": [0, 0], "expect": { "kind": "throw", "includes": "limit" } },
+    { "id": "over", "fn": "quota", "args": [3, 2], "expect": { "kind": "throw", "includes": "over" } },
+    { "id": "empty", "fn": "label", "args": [0], "expect": { "kind": "value", "value": "empty" } },
+    { "id": "neg", "fn": "label", "args": [-1], "expect": { "kind": "value", "value": "over" } },
+    { "id": "open", "fn": "label", "args": [4], "expect": { "kind": "value", "value": "open" } }
+  ]
+}

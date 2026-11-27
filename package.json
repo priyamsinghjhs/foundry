@@ -6,7 +6,7 @@
     "dev": "vite --host 0.0.0.0 --port 8090",
     "build": "vite build",
     "start": "node serve.mjs",
-    "test": "node --experimental-strip-types --test src/engine/factory.test.ts src/engine/local.test.ts"
+    "test": "node --experimental-strip-types --test src/engine/factory.test.ts src/engine/local.test.ts src/engine/git-remote.test.ts"
   },
   "dependencies": {
     "acorn": "^8.15.0",

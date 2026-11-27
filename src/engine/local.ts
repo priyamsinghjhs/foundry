@@ -148,6 +148,8 @@ export function prepareLocal(input: {
   source: string;
   testsText: string;
   security: boolean;
+  file?: string;
+  blurb?: string;
 }): { repo: Repo } | { error: string } {
   let draft: ReturnType<typeof parseLocalTests>;
   try {
@@ -178,8 +180,8 @@ export function prepareLocal(input: {
   const repo: Repo = {
     id,
     name,
-    file: `src/${id}.js`,
-    blurb: "Loaded from this device. Casting did not leave the browser.",
+    file: input.file?.trim() || `src/${id}.js`,
+    blurb: input.blurb?.trim() || "Loaded from this device. Casting did not leave the browser.",
     license: "MIT",
     security: input.security || draft.security === true,
     source,
