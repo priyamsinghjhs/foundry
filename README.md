@@ -25,7 +25,7 @@ A push to `main` rebuilds that site. Do not use `tech_foundry.com`. That name is
 
 - **Built-in sheet** casts the modules shipped in the tool.
 - **Local module** reads a JavaScript file and a tests JSON file from this device, or pasted text. `Load sample` fills both and casts them.
-- **Git repo** needs only the repository link. Foundry lists the files, uses a `foundry.json` or a sibling tests file when one exists, and otherwise locks tests from each self-contained JavaScript file. Paste a GitHub token only when the repository is private. The token stays in this browser and is sent only to GitHub.
+- **Git repo** needs only the repository link. Foundry reads JavaScript, TypeScript, Python, Ruby, PHP, Lua, and Perl from the files. JavaScript and TypeScript run in the page. Python runs in the page through Pyodide, the open-source CPython WebAssembly build. Ruby, PHP, Lua, and Perl run through the open-source interpreter installed on the device. Paste a GitHub token only when the repository is private. The token stays in this browser and is sent only to GitHub.
 
 - **Download git repo** saves a zip. Unzip it, then `git init` and commit. `tasks/*/solver/` is what a solver should see. `tasks/*/author/` is the oracle. Do not publish the author folder if the task must stay blind.
 

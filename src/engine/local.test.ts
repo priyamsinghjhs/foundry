@@ -5,8 +5,8 @@ import { sheetFiles, zipStore } from "./git-bundle.ts";
 import { prepareLocal, SAMPLE_SOURCE, SAMPLE_TESTS } from "./local.ts";
 import { FAMILIES } from "./types.ts";
 
-test("a local module casts on device and packs a git tree", () => {
-  const prepared = prepareLocal({
+test("a local module casts on device and packs a git tree", async () => {
+  const prepared = await prepareLocal({
     name: "Quota",
     source: SAMPLE_SOURCE,
     testsText: SAMPLE_TESTS,
@@ -14,7 +14,7 @@ test("a local module casts on device and packs a git tree", () => {
   });
   assert.ok(!("error" in prepared), "error" in prepared ? prepared.error : "");
   if ("error" in prepared) return;
-  const report = castFactory(2, [prepared.repo]);
+  const report = await castFactory(2, [prepared.repo]);
   assert.ok(report.bundles.length > 0);
   for (const family of FAMILIES) {
     if (family === "security") continue;

@@ -1,6 +1,16 @@
 import { parse } from "acorn";
 import { REPOS, type Repo } from "./corpus.ts";
 import {
+  callAll,
+  foreignFunctionBody,
+  foreignMutationSites,
+  languageOf,
+  prepareTypeScript,
+  syntaxOk,
+  unimplementedBody,
+  type Lang,
+} from "./languages.ts";
+import {
   FAMILIES,
   type Bundle,
   type Distractor,
@@ -214,7 +224,7 @@ function judge(expectation: Expectation, threw: boolean, value: unknown, message
   return { pass, detail: pass ? "matches" : `got ${formatValue(value)}` };
 }
 
-export function grade(source: string, tests: TestCase[]): Outcome[] {
+function gradeJs(source: string, tests: TestCase[]): Outcome[] {
   let loaded: Record<string, unknown>;
   try {
     loaded = loadModule(source);
@@ -237,6 +247,37 @@ export function grade(source: string, tests: TestCase[]): Outcome[] {
       return { id: test.id, pass: judged.pass, detail: judged.detail };
     }
   });
+}
+
+export async function grade(source: string, tests: TestCase[], lang: Lang = "javascript"): Promise<Outcome[]> {
+  if (lang === "javascript") return gradeJs(source, tests);
+  if (lang === "typescript") {
+    try {
+      return gradeJs(prepareTypeScript(source), tests);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      return tests.map((test) => ({ id: test.id, pass: false, detail: `load failed: ${message}` }));
+    }
+  }
+  const called = await callAll(
+    lang,
+    source,
+    tests.map((test) => ({ id: test.id, fn: test.fn, args: test.args })),
+  );
+  if ("error" in called) {
+    return tests.map((test) => ({ id: test.id, pass: false, detail: called.error }));
+  }
+  return tests.map((test, index) => {
+    const row = called.results[index];
+    if (!row || row.loadError) return { id: test.id, pass: false, detail: `load failed: ${row?.loadError ?? "no result"}` };
+    if (row.missing) return { id: test.id, pass: false, detail: `missing export ${test.fn}` };
+    const judged = judge(test.expect, row.threw, row.value, row.message);
+    return { id: test.id, pass: judged.pass, detail: judged.detail };
+  });
+}
+
+function langOf(repo: Repo): Lang {
+  return languageOf(repo.file) ?? "javascript";
 }
 
 function lineDiff(before: string, after: string): string {
@@ -331,7 +372,8 @@ type Draft = {
   rejectedProposals?: { id: string; reason: string }[];
 };
 
-function executionGates(repo: Repo, draft: Draft, before: Outcome[], after: Outcome[]): Gate[] {
+async function executionGates(repo: Repo, draft: Draft, before: Outcome[], after: Outcome[]): Promise<Gate[]> {
+  const lang = langOf(repo);
   const { ftp, ptp } = counts(before, after);
   const leaked =
     draft.withheld.length > 0 && draft.prompt.includes(draft.withheld)
@@ -343,8 +385,8 @@ function executionGates(repo: Repo, draft: Draft, before: Outcome[], after: Outc
     .filter((line) => line.length > 16 && !draft.starter.includes(line) && draft.prompt.includes(line));
   const ids = draft.tests.map((test) => test.id);
   const unique = new Set(ids).size === ids.length;
-  const second = grade(draft.starter, draft.tests);
-  const third = grade(draft.starter, draft.tests);
+  const second = await grade(draft.starter, draft.tests, lang);
+  const third = await grade(draft.starter, draft.tests, lang);
   const stable =
     second.length === before.length && second.every((outcome, index) => outcome.pass === before[index].pass);
   const deterministic =
@@ -356,7 +398,7 @@ function executionGates(repo: Repo, draft: Draft, before: Outcome[], after: Outc
     { id: "baseline-green", pass: true, detail: "repository admitted only after a green baseline" },
     {
       id: "parses",
-      pass: sameSignature(draft.starter) && sameSignature(draft.oracle),
+      pass: (await syntaxOk(lang, draft.starter)) && (lang === "javascript" ? sameSignature(draft.starter) && sameSignature(draft.oracle) : await syntaxOk(lang, draft.oracle)),
       detail: "starter and reference both parse",
     },
     {
@@ -432,7 +474,7 @@ function specFor(repo: Repo, fn: string): string {
   return repo.specs[fn] ?? `Public behavior of ${fn} is locked by the repository specification.`;
 }
 
-export function castFactory(seed: number, catalog: Repo[] = REPOS): Report {
+export async function castFactory(seed: number, catalog: Repo[] = REPOS): Promise<Report> {
   const bundles: Bundle[] = [];
   const rejections: Rejection[] = [];
   const funnel = {
@@ -443,11 +485,12 @@ export function castFactory(seed: number, catalog: Repo[] = REPOS): Report {
     emitted: 0,
   };
 
-  const repos = catalog.map((repo) => {
-    const baseline = grade(repo.source, repo.tests);
+  const repos = [];
+  for (const repo of catalog) {
+    const baseline = await grade(repo.source, repo.tests, langOf(repo));
     const ok = baseline.every((outcome) => outcome.pass);
     if (ok) funnel.admitted++;
-    return {
+    repos.push({
       id: repo.id,
       name: repo.name,
       file: repo.file,
@@ -458,22 +501,23 @@ export function castFactory(seed: number, catalog: Repo[] = REPOS): Report {
       baseline: ok,
       source: repo.source,
       repo,
-    };
-  });
+    });
+  }
 
   const pushRejection = (id: string, repoId: string, family: Family, reason: string) => {
     rejections.push({ id, repoId, family, reason });
   };
 
-  const emitExecution = (draft: Draft) => {
+  const emitExecution = async (draft: Draft) => {
     funnel.synthesized++;
     const id = draft.id;
     if (!draft.repo) return;
+    const lang = langOf(draft.repo);
     let before: Outcome[];
     let after: Outcome[];
     try {
-      before = grade(draft.starter, draft.tests);
-      after = grade(draft.oracle, draft.tests);
+      before = await grade(draft.starter, draft.tests, lang);
+      after = await grade(draft.oracle, draft.tests, lang);
     } catch (error) {
       pushRejection(id, draft.repo.id, draft.family, error instanceof Error ? error.message : String(error));
       return;
@@ -485,7 +529,7 @@ export function castFactory(seed: number, catalog: Repo[] = REPOS): Report {
       return;
     }
     if (ptp > 0 && ftp > 0) funnel.anchored++;
-    const gates = executionGates(draft.repo, draft, before, after);
+    const gates = await executionGates(draft.repo, draft, before, after);
     const failed = gates.filter((gate) => !gate.pass);
     if (failed.length) {
       pushRejection(id, draft.repo.id, draft.family, failed.map((gate) => `${gate.id}: ${gate.detail}`).join("; "));
@@ -525,9 +569,13 @@ export function castFactory(seed: number, catalog: Repo[] = REPOS): Report {
       continue;
     }
     const repo = entry.repo;
+    const lang = langOf(repo);
     let sites: Site[] = [];
     try {
-      sites = mutationSites(repo.source);
+      sites =
+        lang === "javascript"
+          ? mutationSites(repo.source)
+          : foreignMutationSites(repo.source, lang);
     } catch (error) {
       pushRejection(`${repo.id}-parse`, repo.id, "bug-fix", error instanceof Error ? error.message : String(error));
       continue;
@@ -537,7 +585,7 @@ export function castFactory(seed: number, catalog: Repo[] = REPOS): Report {
       const starter = splice(repo.source, site.start, site.end, site.next);
       const family: Family = repo.security ? "security" : "bug-fix";
       const copy = symptom(site.fn, site.from, site.to, specFor(repo, site.fn));
-      emitExecution({
+      await emitExecution({
         id: `${repo.id}-${family}-${site.fn}-${site.start}`,
         repo,
         family,
@@ -557,7 +605,7 @@ export function castFactory(seed: number, catalog: Repo[] = REPOS): Report {
         continue;
       }
       const starter = repo.source.replace(pr.find, pr.replace);
-      emitExecution({
+      await emitExecution({
         id: pr.id,
         repo,
         family: repo.security ? "security" : "bug-fix",
@@ -574,13 +622,13 @@ export function castFactory(seed: number, catalog: Repo[] = REPOS): Report {
     const names = new Set<string>();
     for (const test of repo.tests) names.add(test.fn);
     for (const name of names) {
-      const body = functionBody(repo.source, name);
+      const body = lang === "javascript" ? functionBody(repo.source, name) : foreignFunctionBody(repo.source, name, lang);
       if (!body) {
         pushRejection(`${repo.id}-feature-${name}`, repo.id, "feature", "function body not found");
         continue;
       }
-      const starter = splice(repo.source, body.start, body.end, '{ throw new Error("unimplemented"); }');
-      emitExecution({
+      const starter = splice(repo.source, body.start, body.end, lang === "javascript" ? '{ throw new Error("unimplemented"); }' : unimplementedBody(lang));
+      await emitExecution({
         id: `${repo.id}-feature-${name}`,
         repo,
         family: "feature",
@@ -601,7 +649,7 @@ export function castFactory(seed: number, catalog: Repo[] = REPOS): Report {
       }
       const starter = repo.source.replace(rename.exportLine, rename.nextExport);
       const oracle = repo.source.replace(rename.exportLine, `${rename.nextExport}\n${rename.exportLine}`);
-      emitExecution({
+      await emitExecution({
         id: rename.id,
         repo,
         family: "api-migration",
@@ -615,7 +663,7 @@ export function castFactory(seed: number, catalog: Repo[] = REPOS): Report {
       });
     }
 
-    emitTestGen(repo, sites, bundles, rejections, funnel);
+    await emitTestGen(repo, sites, bundles, rejections, funnel);
   }
 
   for (const bundle of bundles) {
@@ -629,7 +677,7 @@ export function castFactory(seed: number, catalog: Repo[] = REPOS): Report {
     );
     const distractors: Distractor[] = [];
     for (const other of pool) {
-      const outcomes = grade(other.starter, bundle.tests);
+      const outcomes = await grade(other.starter, bundle.tests, languageOf(bundle.file) ?? "javascript");
       if (outcomes.some((outcome) => !outcome.pass)) {
         distractors.push({ id: other.id, source: other.starter });
       }
@@ -695,7 +743,7 @@ export function castFactory(seed: number, catalog: Repo[] = REPOS): Report {
   };
 }
 
-function emitTestGen(
+async function emitTestGen(
   repo: Repo,
   sites: Site[],
   bundles: Bundle[],
@@ -703,10 +751,11 @@ function emitTestGen(
   funnel: { synthesized: number; emitted: number },
 ) {
   funnel.synthesized++;
+  const lang = langOf(repo);
   const mutants: { site: string; source: string }[] = [];
   for (const site of sites) {
     const source = splice(repo.source, site.start, site.end, site.next);
-    const outcomes = grade(source, repo.tests);
+    const outcomes = await grade(source, repo.tests, lang);
     if (outcomes.some((outcome) => !outcome.pass) && outcomes.some((outcome) => outcome.pass)) {
       mutants.push({ site: `${site.fn}: ${site.from} → ${site.to}`, source });
     }
@@ -719,14 +768,16 @@ function emitTestGen(
       rejectedProposals.push({ id: proposal.id, reason: "duplicate of a test already in the suite" });
       continue;
     }
-    const onHealthy = grade(repo.source, [proposal])[0];
+    const onHealthy = (await grade(repo.source, [proposal], lang))[0];
     if (!onHealthy.pass) {
       rejectedProposals.push({ id: proposal.id, reason: `fails the healthy module (${onHealthy.detail})` });
       continue;
     }
-    const kills = mutants
-      .filter((mutant) => !grade(mutant.source, [proposal])[0].pass)
-      .map((mutant) => mutant.site);
+    const kills: string[] = [];
+    for (const mutant of mutants) {
+      const outcome = (await grade(mutant.source, [proposal], lang))[0];
+      if (!outcome.pass) kills.push(mutant.site);
+    }
     if (kills.length === 0) {
       rejectedProposals.push({ id: proposal.id, reason: "passes every mutant — assertion is too weak" });
       continue;
@@ -741,9 +792,14 @@ function emitTestGen(
     .map(([name, spec]) => `${name}: ${spec}`)
     .join("\n\n")}`;
   const withheld = "The kept set is exactly the proposals that kill a mutant. Witness edits are not part of the prompt.";
+  let keptHealthy = true;
+  for (const item of kept) {
+    const outcome = (await grade(repo.source, [item.test], lang))[0];
+    if (!outcome.pass) keptHealthy = false;
+  }
   const gates: Gate[] = [
     { id: "license", pass: true, detail: "MIT" },
-    { id: "healthy-pass", pass: kept.every((item) => grade(repo.source, [item.test])[0].pass), detail: "kept tests pass on the lock" },
+    { id: "healthy-pass", pass: keptHealthy, detail: "kept tests pass on the lock" },
     { id: "kills-mutant", pass: kept.length > 0 && kept.every((item) => item.kills.length > 0), detail: `${kept.length} killing tests` },
     { id: "rejects-noise", pass: rejectedProposals.length > 0, detail: `${rejectedProposals.length} proposals rejected` },
     {
@@ -784,8 +840,8 @@ function emitTestGen(
     diff: kept.map((item) => `+ ${item.test.fn} ${JSON.stringify(item.test.args)} → ${JSON.stringify(item.test.expect)}`).join("\n"),
     site: `${kept.length} tests kept / ${repo.proposals.length} proposed`,
     tests: kept.map((item) => item.test),
-    outcomesBefore: grade(repo.source, kept.map((item) => item.test)),
-    outcomesAfter: witness ? grade(witness.source, kept.map((item) => item.test)) : [],
+    outcomesBefore: await grade(repo.source, kept.map((item) => item.test), lang),
+    outcomesAfter: witness ? await grade(witness.source, kept.map((item) => item.test), lang) : [],
     ftp: 0,
     ptp: kept.length,
     gates,
@@ -796,20 +852,21 @@ function emitTestGen(
   });
 }
 
-export function measureReliability(bundle: Bundle, runs: number, flakyHarness: boolean) {
+export async function measureReliability(bundle: Bundle, runs: number, flakyHarness: boolean) {
+  const lang = languageOf(bundle.file) ?? "javascript";
   const flags: boolean[] = [];
   const safeRuns = Math.max(2, Math.min(12, runs));
   for (let i = 0; i < safeRuns; i++) {
     if (bundle.family === "test-generation") {
-      const healthy = grade(bundle.starter, bundle.tests).every((outcome) => outcome.pass);
+      const healthy = (await grade(bundle.starter, bundle.tests, lang)).every((outcome) => outcome.pass);
       const kills = (bundle.kept ?? []).every((item) => item.kills.length > 0);
       let pass = healthy && kills;
       if (flakyHarness && i % 2 === 1) pass = !pass;
       flags.push(pass);
       continue;
     }
-    const before = grade(bundle.starter, bundle.tests);
-    const after = grade(bundle.oracle, bundle.tests);
+    const before = await grade(bundle.starter, bundle.tests, lang);
+    const after = await grade(bundle.oracle, bundle.tests, lang);
     let pass = before.some((outcome) => !outcome.pass) && after.every((outcome) => outcome.pass);
     if (flakyHarness && i % 2 === 1) pass = false;
     flags.push(pass);

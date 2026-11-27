@@ -1,5 +1,6 @@
 import type { HistoricalPr, Rename, Repo } from "./corpus.ts";
 import { grade } from "./factory.ts";
+import { languageOf } from "./languages.ts";
 import type { Expectation, TestCase } from "./types.ts";
 
 export const SAMPLE_SOURCE = `function quota(used, limit) {
@@ -143,14 +144,14 @@ function renamesFrom(source: string, id: string): Rename[] {
   return renames.slice(0, 4);
 }
 
-export function prepareLocal(input: {
+export async function prepareLocal(input: {
   name: string;
   source: string;
   testsText: string;
   security: boolean;
   file?: string;
   blurb?: string;
-}): { repo: Repo } | { error: string } {
+}): Promise<{ repo: Repo } | { error: string }> {
   let draft: ReturnType<typeof parseLocalTests>;
   try {
     draft = parseLocalTests(input.testsText);
@@ -159,9 +160,11 @@ export function prepareLocal(input: {
     return { error: message.includes("JSON") ? message : `Could not read tests. ${message}` };
   }
   if (draft.tests.length === 0) return { error: "Add at least one hidden test before casting." };
-  const source = normalizeSource(input.source);
+  const lang = languageOf(input.file ?? "") ?? "javascript";
+  const source =
+    lang === "javascript" ? normalizeSource(input.source) : input.source.trim() ? `${input.source.replace(/^\uFEFF/, "").trim()}\n` : "";
   if (!source.trim()) return { error: "Add the module source first." };
-  const outcomes = grade(source, draft.tests);
+  const outcomes = await grade(source, draft.tests, lang);
   const failed = outcomes.filter((outcome) => !outcome.pass);
   if (failed.length) {
     return {

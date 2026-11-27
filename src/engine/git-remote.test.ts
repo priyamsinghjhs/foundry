@@ -73,7 +73,7 @@ test("a repo with only a JavaScript file is locked from its behavior", async () 
   if ("error" in loaded) return;
   const file = loaded.modules[0];
   assert.equal(file?.file, "src/quota.js");
-  const prepared = prepareLocal({
+  const prepared = await prepareLocal({
     name: file.name,
     source: file.source,
     testsText: file.testsText,

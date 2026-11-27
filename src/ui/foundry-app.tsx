@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import {
   Bar,
   BarChart,
@@ -24,6 +24,7 @@ import { castFactory, grade, measureReliability } from "../engine/factory.ts";
 import { sheetZip } from "../engine/git-bundle.ts";
 import { prepareLocal, SAMPLE_SOURCE, SAMPLE_TESTS } from "../engine/local.ts";
 import { loadGitModules } from "../engine/git-remote.ts";
+import { languageOf } from "../engine/languages.ts";
 import type { Repo } from "../engine/corpus.ts";
 import {
   FAMILIES,
@@ -77,9 +78,21 @@ export function FoundryApp() {
   const [mode, setMode] = useState<SheetMode>("builtin");
   const [localRepos, setLocalRepos] = useState<Repo[] | null>(null);
   const [localError, setLocalError] = useState<string | null>(null);
-  const report = useMemo(() => {
-    if (mode !== "builtin") return localRepos?.length ? castFactory(seed, localRepos) : null;
-    return castFactory(seed);
+  const [report, setReport] = useState<Report | null>(null);
+  const [casting, setCasting] = useState(true);
+  useEffect(() => {
+    let cancel = false;
+    setCasting(true);
+    const pending =
+      mode !== "builtin" ? (localRepos?.length ? castFactory(seed, localRepos) : Promise.resolve(null)) : castFactory(seed);
+    void pending.then((next) => {
+      if (!cancel) setReport(next);
+    }).finally(() => {
+      if (!cancel) setCasting(false);
+    });
+    return () => {
+      cancel = true;
+    };
   }, [mode, seed, localRepos]);
 
   const filtered =
@@ -156,7 +169,7 @@ export function FoundryApp() {
             onError={setLocalError}
           />
 
-          {report ? (
+          {report && !casting ? (
             <>
           <Metrics report={report} />
           <Stages report={report} />
@@ -240,8 +253,7 @@ export function FoundryApp() {
             </>
           ) : (
             <p className="rounded-lg border border-line bg-surface px-4 py-6 text-sm leading-relaxed text-muted">
-              Open a JavaScript module and its tests from this device, or load the sample. Casting stays in the
-              browser.
+              {casting ? "Casting on this device." : "Choose a built-in sheet, a local module, or a git repository."}
             </p>
           )}
         </div>
@@ -301,18 +313,20 @@ function DeviceBar({
   const [gitBusy, setGitBusy] = useState(false);
 
   function cast(nextSource: string, nextTests: string, nextName: string, nextSecurity: boolean) {
-    const prepared = prepareLocal({
-      name: nextName,
-      source: nextSource,
-      testsText: nextTests,
-      security: nextSecurity,
-    });
-    if ("error" in prepared) {
-      onError(prepared.error);
-      return;
-    }
-    onError(null);
-    onReady([prepared.repo]);
+    void (async () => {
+      const prepared = await prepareLocal({
+        name: nextName,
+        source: nextSource,
+        testsText: nextTests,
+        security: nextSecurity,
+      });
+      if ("error" in prepared) {
+        onError(prepared.error);
+        return;
+      }
+      onError(null);
+      onReady([prepared.repo]);
+    })();
   }
 
   async function castGit() {
@@ -328,7 +342,7 @@ function DeviceBar({
     const repos: Repo[] = [];
     const failures: string[] = [];
     for (const file of loaded.modules) {
-      const prepared = prepareLocal({
+      const prepared = await prepareLocal({
         name: file.name,
         source: file.source,
         testsText: file.testsText,
@@ -524,8 +538,9 @@ function DeviceBar({
             )}
           </div>
           <p className="text-xs leading-relaxed text-muted">
-            Paste the repository link. Foundry reads the files, locks tests from each self-contained JavaScript file,
-            and prints the sheet here. A token stays in this browser and is sent only to GitHub.
+            Paste the repository link. Foundry reads JavaScript, TypeScript, Python, Ruby, PHP, Lua, and Perl. Python
+            runs in the page through Pyodide. The other interpreters run when they are installed on this device. A
+            token stays in this browser and is sent only to GitHub.
           </p>
           {error && <p className="text-sm leading-relaxed text-fault">{error}</p>}
         </div>
@@ -823,7 +838,11 @@ function Bench({ bundle }: { bundle: Bundle }) {
           <button
             key={patch.id}
             type="button"
-            onClick={() => setResult({ label: patch.label, outcomes: grade(patch.source, bundle.tests) })}
+            onClick={() => {
+              void grade(patch.source, bundle.tests, languageOf(bundle.file) ?? "javascript").then((outcomes) =>
+                setResult({ label: patch.label, outcomes }),
+              );
+            }}
             className="min-h-11 rounded-lg border border-line bg-raised px-3 py-3 text-left text-sm text-ink transition-transform duration-150 ease-out active:scale-[0.96]"
           >
             Run {patch.label}
@@ -885,7 +904,9 @@ function Reliability({ bundle }: { bundle: Bundle }) {
         </button>
         <button
           type="button"
-          onClick={() => setResult(measureReliability(bundle, 8, flaky))}
+          onClick={() => {
+            void measureReliability(bundle, 8, flaky).then(setResult);
+          }}
           className="min-h-11 rounded-lg bg-copper px-3 py-2 text-sm text-copper-ink transition-transform duration-150 ease-out active:scale-[0.96]"
         >
           Measure 8 runs

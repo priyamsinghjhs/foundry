@@ -1,4 +1,5 @@
 import { loadModule } from "./factory.ts";
+import { languageOf, probeModule } from "./languages.ts";
 import { normalizeSource } from "./local.ts";
 import type { TestCase } from "./types.ts";
 
@@ -218,10 +219,9 @@ function contentUrl(target: GitHubTarget, path: string, ref: string): string {
 }
 
 function sourceFile(path: string): boolean {
-  if (!/\.(mjs|cjs|js)$/i.test(path)) return false;
   if (SKIP_DIR.test(path)) return false;
-  if (/\.(test|spec|config|min)\.(mjs|cjs|js)$/i.test(path)) return false;
-  return true;
+  if (/\.(test|spec|config|min)\.(mjs|cjs|js|ts|tsx)$/i.test(path)) return false;
+  return languageOf(path) !== null;
 }
 
 function testFile(path: string): boolean {
@@ -350,12 +350,17 @@ export async function loadGitModules(
   for (const file of sources) {
     if (modules.length >= MAX_MODULES || reads >= 24) break;
     if (used.has(file.path)) continue;
+    const lang = languageOf(file.path);
+    if (!lang) {
+      skipped += 1;
+      continue;
+    }
     const source = await read(file.path);
     if (typeof source !== "string") {
       skipped += 1;
       continue;
     }
-    const generated = testsFromSource(source);
+    const generated = lang === "javascript" ? testsFromSource(source) : await probeModule(lang, source);
     if (generated.length === 0) {
       skipped += 1;
       continue;
@@ -373,7 +378,7 @@ export async function loadGitModules(
   if (modules.length === 0) {
     return {
       error: skipped
-        ? "No file in that repo can be cast in the browser. Imported packages, TypeScript, and files without a function are skipped."
+        ? "No file in that repo can be cast. JavaScript, TypeScript, Python, Ruby, PHP, Lua, and Perl are supported. Other files are skipped."
         : "No JavaScript file in that repo can be cast.",
     };
   }
