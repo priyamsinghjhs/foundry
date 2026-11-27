@@ -1,0 +1,24 @@
+{
+  "name": "foundry",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 0.0.0.0 --port 8090",
+    "build": "vite build",
+    "start": "node serve.mjs",
+    "test": "node --experimental-strip-types --test src/engine/factory.test.ts src/engine/local.test.ts"
+  },
+  "dependencies": {
+    "acorn": "^8.15.0",
+    "lucide-react": "^0.510.0",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0",
+    "recharts": "^2.15.4"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.3.0",
+    "@vitejs/plugin-react": "^5.2.0",
+    "tailwindcss": "^4.3.0",
+    "vite": "^8.2.0"
+  }
+}

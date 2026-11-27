@@ -1,0 +1,68 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "IBM Plex Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, monospace;
+  --color-canvas: #141311;
+  --color-surface: #1c1a16;
+  --color-raised: #26231d;
+  --color-ink: #f4f0e6;
+  --color-muted: #a39b8c;
+  --color-faint: #6f685c;
+  --color-line: #3a342b;
+  --color-copper: #d4894a;
+  --color-copper-ink: #2a1c10;
+  --color-fault: #c45c4a;
+}
+
+@layer base {
+  button:not(:disabled),
+  [role="button"]:not(:disabled) {
+    cursor: pointer;
+  }
+
+  html,
+  body {
+    background: var(--color-canvas);
+    color: var(--color-ink);
+  }
+
+  body {
+    font-family: var(--font-sans);
+    text-rendering: optimizeLegibility;
+  }
+
+  pre {
+    max-width: 100%;
+    overflow: auto;
+  }
+
+  .sheet > * {
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .sheet .grid > * {
+    min-width: 0;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--color-copper);
+    outline-offset: 2px;
+  }
+
+  ::selection {
+    background: var(--color-copper);
+    color: var(--color-copper-ink);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
