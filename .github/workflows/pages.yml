@@ -1,21 +1,18 @@
-name: Deploy to GitHub Pages
+name: Publish site
 
 on:
   push:
     branches: ["main"]
-  workflow_dispatch:
+    paths-ignore:
+      - "assets/**"
+      - "index.html"
+      - ".nojekyll"
 
 permissions:
-  contents: read
-  pages: write
-  id-token: write
-
-concurrency:
-  group: pages
-  cancel-in-progress: false
+  contents: write
 
 jobs:
-  build:
+  publish:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -25,16 +22,14 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run build
-      - uses: actions/upload-pages-artifact@v3
-        with:
-          path: dist
-
-  deploy:
-    needs: build
-    runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-    steps:
-      - id: deployment
-        uses: actions/deploy-pages@v4
+      - name: Commit the static site Pages serves
+        run: |
+          git config user.name "Priyam Singh"
+          git config user.email "50730731+priyamsinghjhs@users.noreply.github.com"
+          git add index.html assets .nojekyll
+          if git diff --cached --quiet; then
+            echo "Site already matches this commit"
+          else
+            git commit -m "Publish site"
+            git push
+          fi

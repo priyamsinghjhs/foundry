@@ -7,20 +7,22 @@ The cast locks a green module, breaks it with a deterministic edit, and keeps th
 ## Run from this folder
 
 ```bash
-cd foundry
 npm install
 npm run dev
 ```
 
 Open the address the command prints. `npm run build && npm start` serves the static build.
 
-## GitHub Pages
-
-This repo deploys `dist/` to GitHub Pages on every push to `main`.
+## Site
 
 https://priyamsinghjhs.github.io/foundry/
 
-The first deploy needs GitHub Pages set to **GitHub Actions** (Settings → Pages → Source). After that, pushes publish themselves.
+A push to `main` rebuilds that site. `tech_foundry.com` is not a registered domain, so it is not attached. After the name is registered, point it at GitHub Pages with these A records, then set the custom domain in the repo settings:
+
+- `185.199.108.153`
+- `185.199.109.153`
+- `185.199.110.153`
+- `185.199.111.153`
 
 ## Use it
 
