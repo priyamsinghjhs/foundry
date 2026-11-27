@@ -15,14 +15,11 @@ Open the address the command prints. `npm run build && npm start` serves the sta
 
 ## Site
 
+Use this address:
+
 https://priyamsinghjhs.github.io/foundry/
 
-A push to `main` rebuilds that site. `tech_foundry.com` is not a registered domain, so it is not attached. After the name is registered, point it at GitHub Pages with these A records, then set the custom domain in the repo settings:
-
-- `185.199.108.153`
-- `185.199.109.153`
-- `185.199.110.153`
-- `185.199.111.153`
+A push to `main` rebuilds that site. Do not use `tech_foundry.com`. That name is not registered, so every browser will report `DNS_PROBE_FINISHED_NXDOMAIN` for it. No setting in this repository can change that.
 
 ## Use it
 
