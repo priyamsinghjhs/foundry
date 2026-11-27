@@ -6,10 +6,11 @@
     "dev": "vite --host 0.0.0.0 --port 8090",
     "build": "vite build",
     "start": "node serve.mjs",
-    "test": "node --experimental-strip-types --test src/engine/factory.test.ts src/engine/local.test.ts src/engine/git-remote.test.ts"
+    "test": "node --experimental-strip-types --test src/engine/factory.test.ts src/engine/local.test.ts src/engine/git-remote.test.ts src/engine/foreign-run.test.ts"
   },
   "dependencies": {
     "acorn": "^8.15.0",
+    "fengari": "^0.1.5",
     "lucide-react": "^0.510.0",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
@@ -17,8 +18,12 @@
     "sucrase": "^3.35.1"
   },
   "devDependencies": {
+    "@6over3/zeroperl-ts": "^1.0.10",
+    "@ruby/4.0-wasm-wasi": "^2.10.1",
+    "@ruby/wasm-wasi": "^2.10.1",
     "@tailwindcss/vite": "^4.3.0",
     "@vitejs/plugin-react": "^5.2.0",
+    "php-wasm": "^0.2.0",
     "tailwindcss": "^4.3.0",
     "vite": "^8.2.0"
   }

@@ -18,14 +18,6 @@ const BY_EXT: Record<string, Lang> = {
   pm: "perl",
 };
 
-const HOST_BIN: Record<Exclude<Lang, "javascript" | "typescript">, string> = {
-  python: "python3",
-  ruby: "ruby",
-  php: "php",
-  lua: "lua",
-  perl: "perl",
-};
-
 export function languageOf(file: string): Lang | null {
   const ext = file.split(".").pop()?.toLowerCase() ?? "";
   return BY_EXT[ext] ?? null;
@@ -85,167 +77,6 @@ for test in req["tests"]:
 print(json.dumps(out))
 `;
 
-function hostProgram(lang: Exclude<Lang, "javascript" | "typescript">, payload: string): { bin: string; args: string[] } {
-  if (lang === "python") return { bin: "python3", args: ["-c", "import json,sys\npayload_json=sys.stdin.read()\n" + PY_DRIVER] };
-  if (lang === "ruby") {
-    return {
-      bin: "ruby",
-      args: [
-        "-e",
-        `require "json"
-req = JSON.parse(STDIN.read)
-out = []
-begin
-  eval(req["source"])
-rescue => e
-  req["tests"].each { out << { "loadError" => e.message } }
-  puts JSON.generate(out)
-  exit
-end
-req["tests"].each do |test|
-  unless respond_to?(test["fn"], true)
-    out << { "missing" => true }
-    next
-  end
-  begin
-    value = send(test["fn"], *test["args"])
-    JSON.generate(value)
-    out << { "threw" => false, "value" => value, "message" => "" }
-  rescue => e
-    out << { "threw" => true, "value" => nil, "message" => e.message }
-  end
-end
-puts JSON.generate(out)`,
-      ],
-    };
-  }
-  if (lang === "php") {
-    return {
-      bin: "php",
-      args: [
-        "-r",
-        `$req = json_decode(stream_get_contents(STDIN), true);
-$out = [];
-try { eval("?>".$req["source"]); }
-catch (Throwable $e) {
-  foreach ($req["tests"] as $test) { $out[] = ["loadError" => $e->getMessage()]; }
-  echo json_encode($out);
-  exit;
-}
-foreach ($req["tests"] as $test) {
-  if (!function_exists($test["fn"])) { $out[] = ["missing" => true]; continue; }
-  try {
-    $value = call_user_func_array($test["fn"], $test["args"]);
-    json_encode($value);
-    $out[] = ["threw" => false, "value" => $value, "message" => ""];
-  } catch (Throwable $e) {
-    $out[] = ["threw" => true, "value" => null, "message" => $e->getMessage()];
-  }
-}
-echo json_encode($out);
-`,
-      ],
-    };
-  }
-  if (lang === "perl") {
-    return {
-      bin: "perl",
-      args: [
-        "-e",
-        `use strict; use warnings; use JSON::PP;
-my $req = decode_json(do { local $/; <STDIN> });
-my @out;
-eval $req->{source};
-if ($@) {
-  push @out, { loadError => "$@" } for @{$req->{tests}};
-  print encode_json(\\@out);
-  exit;
-}
-for my $test (@{$req->{tests}}) {
-  my $fn = main->can($test->{fn});
-  if (!$fn) { push @out, { missing => JSON::PP::true }; next; }
-  my $value;
-  eval { $value = $fn->(@{$test->{args}}); };
-  if ($@) { push @out, { threw => JSON::PP::true, value => undef, message => "$@" }; }
-  else { push @out, { threw => JSON::PP::false, value => $value, message => "" }; }
-}
-print encode_json(\\@out);
-`,
-      ],
-    };
-  }
-  return {
-    bin: "lua",
-    args: ["-e", LUA_DRIVER],
-  };
-  void payload;
-}
-
-const LUA_DRIVER = `
-local payload = io.read("*a")
-local marker = "\\n--FOUNDRY-TESTS--\\n"
-local cut = string.find(payload, marker, 1, true)
-if not cut then print("[]") return end
-local source = string.sub(payload, 1, cut - 1)
-local tests_src = string.sub(payload, cut + #marker)
-local tests_chunk = assert(load("return " .. tests_src))
-local tests = tests_chunk()
-local env = setmetatable({}, { __index = _G })
-local chunk, err = load(source, "module", "t", env)
-local out = {}
-if not chunk then
-  for _, test in ipairs(tests) do out[#out + 1] = string.format('{"loadError":%q}', err) end
-  print("[" .. table.concat(out, ",") .. "]")
-  return
-end
-local ok, load_err = pcall(chunk)
-if not ok then
-  for _, test in ipairs(tests) do out[#out + 1] = string.format('{"loadError":%q}', tostring(load_err)) end
-  print("[" .. table.concat(out, ",") .. "]")
-  return
-end
-local function enc(v)
-  local t = type(v)
-  if t == "nil" then return "null" end
-  if t == "boolean" then return v and "true" or "false" end
-  if t == "number" then return tostring(v) end
-  if t == "string" then return string.format("%q", v) end
-  return "null"
-end
-for _, test in ipairs(tests) do
-  local fn = env[test.fn]
-  if type(fn) ~= "function" then
-    out[#out + 1] = '{"missing":true}'
-  else
-    local call_ok, value = pcall(fn, table.unpack(test.args))
-    if call_ok then
-      out[#out + 1] = string.format('{"threw":false,"value":%s,"message":""}', enc(value))
-    else
-      out[#out + 1] = string.format('{"threw":true,"value":null,"message":%q}', tostring(value))
-    end
-  end
-end
-print("[" .. table.concat(out, ",") .. "]")
-`;
-
-function luaLiteral(calls: Call[]): string {
-  const args = (values: unknown[]) =>
-    values
-      .map((value) => {
-        if (typeof value === "string") return stringLua(value);
-        if (typeof value === "number" && Number.isFinite(value)) return String(value);
-        if (typeof value === "boolean") return value ? "true" : "false";
-        return "nil";
-      })
-      .join(", ");
-  const rows = calls.map((call) => `{fn=${stringLua(call.fn)}, args={${args(call.args)}}}`).join(", ");
-  return `{${rows}}`;
-}
-
-function stringLua(value: string): string {
-  return `"${value.replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/\n/g, "\\n")}"`;
-}
-
 let pyodidePromise: Promise<{ runPython: (code: string) => unknown; globals: { set: (key: string, value: string) => void } }> | null =
   null;
 
@@ -269,31 +100,28 @@ async function browserPython(source: string, calls: Call[]): Promise<CallResult[
 }
 
 async function hostCall(lang: Exclude<Lang, "javascript" | "typescript">, source: string, calls: Call[]): Promise<CallResult[] | { error: string }> {
-  if (!isNode()) {
-    if (lang === "python") return browserPython(source, calls);
-    return {
-      error: `${lang} needs the open-source ${HOST_BIN[lang]} interpreter on this device. The page can run JavaScript, TypeScript, and Python.`,
-    };
+  if (lang === "python" && isNode()) {
+    const { spawnSync } = await import(/* @vite-ignore */ "node:child_process");
+    const run = spawnSync("python3", ["-c", "import json,sys\npayload_json=sys.stdin.read()\n" + PY_DRIVER], {
+      input: JSON.stringify({ source, tests: calls }),
+      encoding: "utf8",
+      timeout: 8000,
+    });
+    if (run.error) {
+      const missing = (run.error as NodeJS.ErrnoException).code === "ENOENT";
+      return { error: missing ? "Python needs the open-source python3 interpreter on this device." : run.error.message };
+    }
+    const text = (run.stdout || "").trim();
+    if (!text) return { error: (run.stderr || "python3 produced no result.").trim() };
+    try {
+      return JSON.parse(text.split("\n").pop() ?? text) as CallResult[];
+    } catch {
+      return { error: "python3 returned an unreadable result." };
+    }
   }
-  const { spawnSync } = await import(/* @vite-ignore */ "node:child_process");
-  const program = hostProgram(lang, "");
-  const input = lang === "lua" ? `${source}\n--FOUNDRY-TESTS--\n${luaLiteral(calls)}\n` : JSON.stringify({ source, tests: calls });
-  const run = spawnSync(program.bin, program.args, { input, encoding: "utf8", timeout: 8000 });
-  if (run.error) {
-    const missing = (run.error as NodeJS.ErrnoException).code === "ENOENT";
-    return {
-      error: missing
-        ? `${lang} needs the open-source ${program.bin} interpreter on this device.`
-        : run.error.message,
-    };
-  }
-  const text = (run.stdout || "").trim();
-  if (!text) return { error: (run.stderr || `${program.bin} produced no result.`).trim() };
-  try {
-    return JSON.parse(text.split("\n").pop() ?? text) as CallResult[];
-  } catch {
-    return { error: `${program.bin} returned an unreadable result.` };
-  }
+  const { runForeign } = await import("./foreign-run.ts");
+  if (lang === "python") return browserPython(source, calls);
+  return runForeign(lang, source, calls, isNode());
 }
 
 export async function callAll(lang: Lang, source: string, calls: Call[]): Promise<{ results: CallResult[] } | { error: string }> {

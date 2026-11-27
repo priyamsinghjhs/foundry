@@ -538,9 +538,9 @@ function DeviceBar({
             )}
           </div>
           <p className="text-xs leading-relaxed text-muted">
-            Paste the repository link. Foundry reads JavaScript, TypeScript, Python, Ruby, PHP, Lua, and Perl. Python
-            runs in the page through Pyodide. The other interpreters run when they are installed on this device. A
-            token stays in this browser and is sent only to GitHub.
+            Paste the repository link. JavaScript and TypeScript run directly. Python, Ruby, PHP, Lua, and Perl run in
+            the page through open-source engines, so nothing has to be installed. A token stays in this browser and is
+            sent only to GitHub.
           </p>
           {error && <p className="text-sm leading-relaxed text-fault">{error}</p>}
         </div>

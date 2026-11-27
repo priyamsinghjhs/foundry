@@ -1,5 +1,5 @@
 import { loadModule } from "./factory.ts";
-import { languageOf, probeModule } from "./languages.ts";
+import { languageOf, prepareTypeScript, probeModule } from "./languages.ts";
 import { normalizeSource } from "./local.ts";
 import type { TestCase } from "./types.ts";
 
@@ -360,7 +360,12 @@ export async function loadGitModules(
       skipped += 1;
       continue;
     }
-    const generated = lang === "javascript" ? testsFromSource(source) : await probeModule(lang, source);
+    const generated =
+      lang === "javascript"
+        ? testsFromSource(source)
+        : lang === "typescript"
+          ? testsFromSource(prepareTypeScript(source))
+          : await probeModule(lang, source);
     if (generated.length === 0) {
       skipped += 1;
       continue;
